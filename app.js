@@ -69,8 +69,9 @@ function unlock(useCode) {
     h('div', { class: 'row' }, btn(useCode ? 'العودة إلى كلمة المرور' : 'نسيت كلمة المرور', () => unlock(!useCode), 'link'), btn('استعادة نسخة احتياطية', restore, 'link')));
   p.focus();
 }
-const pick = (accept, f) => { const i = h('input', { type: 'file', accept }); i.addEventListener('change', () => i.files[0] && f(i.files[0])); i.click(); };
-const restore = () => pick('.khazna,application/json', async f => { if (await Vault.load() && !await sure('ستحل هذه النسخة محل الخزنة الموجودة في هذا الجهاز بالكامل. هل تريد المتابعة؟', 'استعادة النسخة', true)) return;
+const pick = (accept, f) => { const i = h('input', { type: 'file', accept, hidden: true }); i.addEventListener('change', () => { const x = i.files[0]; i.remove(); if (x) f(x); }); i.addEventListener('cancel', () => i.remove()); document.body.append(i); i.click(); };
+/* لا نحدد نوع الملف هنا، لأن iPhone يعطّل اختيار الامتدادات التي لا يعرفها. يُتحقق من صحة الملف بعد اختياره. */
+const restore = () => pick(null, async f => { if (await Vault.load() && !await sure('ستحل هذه النسخة محل الخزنة الموجودة في هذا الجهاز بالكامل. هل تريد المتابعة؟', 'استعادة النسخة', true)) return;
   try { await Vault.restore(await f.text()); D = null; location.reload(); } catch (e) { await say(e.message === 'format' ? 'هذا الملف ليس نسخة احتياطية صالحة من المنصة.' : 'تعذّر حفظ النسخة في هذا المتصفح.'); } });
 
 /* ===== عناصر الاختيار: قوائم وتقويم ونوافذ تأكيد من تصميم المنصة ===== */
@@ -363,7 +364,10 @@ function render(fresh) { if (!D) return; idx(); $('#tip').hidden = true; const [
 
 /* ===== الحماية ===== */
 async function backup() { const now = new Date().toISOString(), old = D.set.backup; D.set.backup = now; if (!await save()) { D.set.backup = old; return; }
-  const u = URL.createObjectURL(new Blob([Vault.backup()], { type: 'application/octet-stream' })); h('a', { href: u, download: `backup-${today()}.khazna` }).click(); setTimeout(() => URL.revokeObjectURL(u), 3e4); toast('حُفظت النسخة المشفّرة. انقلها إلى مكان غير هذا الجهاز.'); }
+  const name = `backup-${today()}.khazna`, text = Vault.backup();
+  // في iPhone وiPad تُفتح نافذة المشاركة لحفظ الملف في «الملفات» أو OneDrive، لأن التنزيل المباشر لا يعمل جيدًا من أيقونة الشاشة الرئيسية
+  if (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) { const file = new File([text], name, { type: 'application/octet-stream' }); if (navigator.canShare?.({ files: [file] })) try { await navigator.share({ files: [file] }); toast('حُفظت النسخة المشفّرة.'); return; } catch (e) { if (e.name === 'AbortError') { D.set.backup = old; await save('لم تُحفظ النسخة.'); return; } } }
+  const u = URL.createObjectURL(new Blob([text], { type: 'application/octet-stream' })); h('a', { href: u, download: name }).click(); setTimeout(() => URL.revokeObjectURL(u), 3e4); toast('حُفظت النسخة المشفّرة. انقلها إلى مكان غير هذا الجهاز.'); }
 function passDlg(code) { const [l0, p0] = field('كلمة المرور الحالية', { type: 'password', autocomplete: 'current-password', required: !code }), [l1, p1] = field('كلمة المرور الجديدة', { type: 'password', autocomplete: 'new-password', required: true }), [l2, p2] = field('تأكيد كلمة المرور الجديدة', { type: 'password', autocomplete: 'new-password', required: true }), er = h('p', { class: 'err', role: 'alert' }), b = h('button', { class: 'main' }, 'تغيير كلمة المرور');
   const d = dlg('تغيير كلمة المرور', [h('p', { class: 'mute' }, 'سيصدر رمز استعادة جديد، ويتوقف الرمز السابق. تبقى النسخ الاحتياطية القديمة مرتبطة بكلمة المرور القديمة.'), form([!code && l0, l1, l2, er, b], () => { const bad = Vault.check(p1.value) || (p1.value !== p2.value ? 'كلمتا المرور غير متطابقتين.' : ''); er.textContent = bad; if (bad) return;
     busy(b, 'جارٍ التغيير…', async () => { try { const c = await Vault.changePass(code || p0.value, p1.value, !!code); d.close(); showCode(c, render); } catch { er.textContent = 'كلمة المرور الحالية غير صحيحة.'; } }); })]); }
